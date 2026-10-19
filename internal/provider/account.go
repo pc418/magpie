@@ -393,15 +393,27 @@ func (p Provider) Explain(msg string, status int, body []byte) string {
 
 // Prepare adjusts a request body the way the backend wants it.
 func (p Provider) Prepare(body []byte) []byte {
-	if p.Account != nil && p.Account.body != nil {
-		body = p.Account.body(body)
-		if p.Account.Agent == "codex" && p.Account.plugin == nil {
-			// Daybreak as the user set it, on what this account's list
-			// offers the model (codex_daybreak.go)
-			body = p.Account.withDaybreak(body)
-		}
+	return p.PrepareFor(context.Background(), body)
+}
+
+// PrepareFor is Prepare for the request ctx carries. Only the built-in
+// ChatGPT shaper can take the agent's own prompt (codex_own.go).
+func (p Provider) PrepareFor(ctx context.Context, body []byte) []byte {
+	a := p.Account
+	if a == nil || a.body == nil {
+		return body
 	}
-	return body
+	if a.Agent != "codex" || a.plugin != nil {
+		return a.body(body)
+	}
+	if codexCallOf(ctx).ownPrompt() {
+		body = codexBodyAs(body, true)
+	} else {
+		body = a.body(body)
+	}
+	// Daybreak as the user set it, on what this account's list
+	// offers the model (codex_daybreak.go)
+	return a.withDaybreak(body)
 }
 
 // Exclusion is a sign-in magpie found but will not offer as a provider.
