@@ -55,6 +55,7 @@ func codexModelsAsked(ctx context.Context, sign func(context.Context, *http.Requ
 
 func codexModelsAt(ctx context.Context, sign func(context.Context, *http.Request, []byte) error, ver string) ([]catalog.Model, error) {
 	u := CodexBase + "/models?client_version=" + url.QueryEscape(ver)
+	ctx = withMagpieCall(ctx) // magpie's own request, as the setting has it (codex_own.go)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return nil, err
@@ -96,7 +97,7 @@ func CodexLiveList(ctx context.Context) ([]byte, error) {
 	if !ok || p.Account == nil || p.Account.sign == nil || p.Account.standIn {
 		return nil, errors.New("Codex is not signed in to ChatGPT")
 	}
-	ctx = ViaSignedIn(ctx, "codex")
+	ctx = withMagpieCall(ViaSignedIn(ctx, "codex")) // magpie's own request (codex_own.go)
 	u := CodexBase + "/models?client_version=" + url.QueryEscape(codexVersion())
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {

@@ -44,12 +44,16 @@ func codexSign(token func(context.Context) (tok, accountID string, err error)) f
 			req.Header.Set("chatgpt-account-id", accountID)
 		}
 		req.Header.Set("OpenAI-Beta", "responses=experimental")
-		// the version and the User-Agent name one Codex, never older than
-		// the client whose request this is (its version header, relayed)
-		ver := newerVersion(codexVersion(), req.Header.Get("version"))
-		req.Header.Set("version", ver)
-		if !keepCodexClient(req.Header, ver) {
-			codexClientHeaders(req.Header, ver)
+		if c := codexCallOf(ctx); c.ownPrompt() {
+			c.identify(req.Header) // magpie's name, or Codex's own (codex_own.go)
+		} else {
+			// the version and the User-Agent name one Codex, never older than
+			// the client whose request this is (its version header, relayed)
+			ver := newerVersion(codexVersion(), req.Header.Get("version"))
+			req.Header.Set("version", ver)
+			if !keepCodexClient(req.Header, ver) {
+				codexClientHeaders(req.Header, ver)
+			}
 		}
 		if body == nil {
 			return nil
@@ -403,7 +407,11 @@ func codexInstructions(model string) string {
 // instructions — the client's own riding first in the input — and rejects
 // the sampling knobs, explicit cache options and any service tier but
 // Fast's ("fast" sent as "priority") and Ultrafast's.
-func codexBody(body []byte) []byte {
+func codexBody(body []byte) []byte { return codexBodyAs(body, false) }
+
+// codexBodyAs is codexBody, with the agent's own instructions in place of
+// Codex's when agentPrompt (codex_own.go).
+func codexBodyAs(body []byte, agentPrompt bool) []byte {
 	m, ok := decodeObject(body)
 	if !ok {
 		dec := json.NewDecoder(bytes.NewReader(body))
@@ -412,7 +420,7 @@ func codexBody(body []byte) []byte {
 			return body
 		}
 	}
-	if out := codexBodyOf(m); out != nil {
+	if out := codexBodyOfAs(m, agentPrompt); out != nil {
 		return out
 	}
 	return body
@@ -420,7 +428,11 @@ func codexBody(body []byte) []byte {
 
 // codexBodyOf is codexBody's request from the body's decoded object, or
 // nil if it can't be encoded.
-func codexBodyOf(m map[string]any) []byte {
+func codexBodyOf(m map[string]any) []byte { return codexBodyOfAs(m, false) }
+
+// codexBodyOfAs is codexBodyOf, with the agent's own instructions in place
+// of Codex's when agentPrompt (codex_own.go).
+func codexBodyOfAs(m map[string]any, agentPrompt bool) []byte {
 	// prompt_cache_options, which pi-ai sends as {"mode":"explicit"}: the
 	// ChatGPT backend turns it away on every model it serves ("is not
 	// supported on this model", 400, tried 2026-10-14 on gpt-5.5,
@@ -444,6 +456,13 @@ func codexBodyOf(m map[string]any) []byte {
 			"content": []any{map[string]any{"type": "input_text", "text": s}}}}
 	}
 	input, _ := m["input"].([]any)
+	var prompt string
+	var lead int
+	var liftable bool
+	if agentPrompt {
+		// read before codexInput makes every system message developer
+		prompt, lead, liftable = leadingPrompt(input)
+	}
 	input = codexInput(input)
 	own, _ := m["instructions"].(string)
 	if k, _ := m["prompt_cache_key"].(string); k == "" {
@@ -462,7 +481,12 @@ func codexBodyOf(m map[string]any) []byte {
 	if !lite {
 		codex = codexInstructions(model)
 	}
-	if strings.TrimSpace(own) != "" {
+	// with the setting on, the agent's own in Codex's place (codex_own.go);
+	// a Lite turn is Codex's own and goes as it came
+	agent := agentPrompt && !lite
+	if agent {
+		codex, input = agentInstructions(own, input, prompt, lead, liftable)
+	} else if strings.TrimSpace(own) != "" {
 		if firstLine(own) == firstLine(codex) {
 			codex = own
 		} else {
@@ -476,12 +500,18 @@ func codexBodyOf(m map[string]any) []byte {
 		input = append([]any{DeveloperMessage(codex)}, input...)
 		codex = ""
 		delete(m, "instructions")
+	} else if agent && InstructionsAfterInput(model) {
+		// none to put first (a prompt that can't be told as instructions
+		// stays in the input), and none at the top either
+		delete(m, "instructions")
 	}
 	if input == nil {
 		input = []any{}
 	}
 	m["input"] = input
-	if codex != "" {
+	// with the setting on, a request has instructions, "" too, except
+	// where GPT-6.2's go in the input
+	if codex != "" || agent && !InstructionsAfterInput(model) {
 		m["instructions"] = codex
 	}
 	m["store"] = false
