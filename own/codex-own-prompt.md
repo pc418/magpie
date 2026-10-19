@@ -38,7 +38,9 @@ these rules, in order:
    the whole run stays in `input`, and `instructions` is `""`. Nothing falls
    back to Codex's prompt and nothing is dropped.
 4. **No instruction content at all** (for example `input: "hi"`):
-   `instructions` is `You are a helpful assistant.`
+   `instructions` is `You are a helpful assistant.` So is a leading run of
+   text that is empty or blank (`""`, `[]`, whitespace), whose items still
+   leave `input`.
 5. **The cache key** (`prompt_cache_key`) is computed as before, from the
    client's own instructions and input before anything is lifted; a key the
    client sent is kept.
@@ -48,23 +50,29 @@ conversation stays where it is.
 
 Two of upstream's rules still apply on top of these:
 
-- **A Responses Lite turn** (Codex 0.165 on: an `additional_tools` item,
-  or reasoning context `all_turns`) is Codex's own and goes exactly as
-  with the setting off: no `instructions`, nothing lifted.
+- **A Responses Lite turn** (Codex 0.165 on: no or blank `instructions`,
+  with an `additional_tools` item or reasoning context `all_turns`) is
+  Codex's own: its body goes exactly as with the setting off, no
+  `instructions`, nothing lifted. Its name follows the table below like
+  any request's: Codex's own when Codex sent it, else magpie's. A turn
+  with such a marker and instructions of its own isn't Lite, as upstream
+  has it, and goes by rule 1.
 - **GPT-6.2 and later** read top-level `instructions` after the input,
   uncached (`InstructionsAfterInput`). For those models whatever
   instructions the rules above give go first in `input` as a developer
-  message, and the request carries no `instructions` field, as upstream
-  does with Codex's own. The text is the same; only where it sits moves. Everything else the body is given (no
-storage, streaming, `include`, `tool_choice`, the fields the backend refuses)
-is as before.
+  message, and the request carries no `instructions` field, a blank one
+  the client sent included, as upstream does with Codex's own. The text
+  is the same; only where it sits moves.
+
+Everything else the body is given (no storage, streaming, `include`,
+`tool_choice`, the fields the backend refuses) is as before.
 
 ## The name (`codexSign`)
 
 | Request | Name it goes under, setting on |
 | --- | --- |
 | `/responses` and `/responses/compact` from Pi or any other caller that isn't Codex | magpie |
-| magpie's own model list fetch, for the active and the saved accounts | magpie (the `client_version` query parameter stays) |
+| magpie's own model list fetch, for the active and the saved accounts, and the list it writes for the Codex app (`CodexLiveList`) | magpie (the `client_version` query parameter stays) |
 | the warm-up that starts an account's window | magpie, with rule 4's instructions |
 | a request Codex itself sent through magpie (turns, compaction, web search) | Codex's own, relayed |
 | usage (`/wham/usage`) | unchanged |
@@ -75,12 +83,19 @@ is as before.
   removed).
 - **Codex's own:** the `originator`, `User-Agent` and `version` Codex sent
   go on as they came, not regenerated or raised to a newer version; one it
-  didn't send stays missing. Authorization, the account id and the session
+  didn't send stays missing (a missing User-Agent is sent empty, so Go's
+  transport doesn't put its own `Go-http-client/1.1` in its place). Authorization, the account id and the session
   headers are the account's, as before.
 - The gateway decides "sent by Codex" from the request's own headers when
   it arrives (`fromCodex`: a User-Agent or originator naming Codex). It is a
   heuristic, used only to pick the name; it authorizes nothing. Non-blank
   `instructions` don't make a caller Codex.
+- **The saved setting** is kept through a save from the Settings page that
+  doesn't name it (an older page, another setting).
+- **A kept socket** (a ChatGPT conversation's turns over one WebSocket) is
+  reused only by a turn signed with the `originator`, `User-Agent` and
+  `version` its handshake carried (`codexKeepKeyOf`), so a turn after the
+  setting is turned opens its own socket under its own name.
 - **One read per request:** the setting is read once for a request, and that
   one answer decides both its body and its headers, retries included.
   Requests magpie makes outside the gateway (the account Test button) go as

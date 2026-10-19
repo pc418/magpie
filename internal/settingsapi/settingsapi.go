@@ -45,7 +45,7 @@ var Keys = []string{
 	"codexWarmup", "claudeWarmup", "codexWarmAt", "claudeWarmAt", "codexWarmAts", "claudeWarmAts",
 	"workbuddyCheckin", "traeCheckin", "minimaxCheckin", "qoderCheckin", "checkinAt",
 	// models: replies, vision, images, search
-	"replyModel", "conciseOutput", "noLoopGuard", "claudeLeanPrompt", "claudeNoExtraUsage", "claudeRegionHold", "claudeWaysOut", "claudePrintMode", "refusalRetries", "retryAfterCap",
+	"replyModel", "conciseOutput", "noLoopGuard", "claudeLeanPrompt", "claudeNoExtraUsage", "claudeRegionHold", "claudeWaysOut", "claudePrintMode", "codexOwnPrompt", "refusalRetries", "retryAfterCap",
 	"vision", "visionEffort", "imageGen", "videoGen", "speechToText", "textToSpeech", "imageTimeout", "imageResolution", "classifyTimeout", "translate", "groupDraft",
 	// what every routing group does that says nothing of its own, and
 	// where every provider's requests go on to after its own fallbacks
@@ -249,6 +249,11 @@ func Merge(body []byte, cur settings.Settings, web bool) (settings.Settings, err
 	// row and in Smart create's preview
 	if _, sent := fields["groupDraft"]; !sent {
 		in.GroupDraft = cur.GroupDraft
+	}
+	// nor whether a ChatGPT subscription answers with the agent's own
+	// prompt (own/codex-own-prompt.md)
+	if _, sent := fields["codexOwnPrompt"]; !sent {
+		in.CodexOwnPrompt = cur.CodexOwnPrompt
 	}
 	// nor how long a routing group's classifier is given (#2934)
 	if _, sent := fields["classifyTimeout"]; !sent {
