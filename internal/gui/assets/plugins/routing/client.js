@@ -843,7 +843,7 @@ function routingPage(part) {
     // the unit that goes round is the user's message (Wing8Aqua on X)
     rotate: ["In turn", "In turn: each message you send goes to the next account, round the list; the agent's tool calls for it stay on the same one. With Stays on Session, a whole conversation stays on one instead."],
     usage: ["Least used first", "Least used first: the account with the most of its allowance left goes first; a key by the tokens magpie sent it lately."],
-    pace: ["Use before expiry", "Use before expiry: the account with the most left per hour until it is lost goes first — at its reset, or, when credits in it expire sooner, by those that expire first; an account with five hours and no week by what its five hours have left per hour. One at 90% or more waits until the others can't answer; a key by the tokens magpie sent it lately."],
+    pace: ["Use before expiry", "Use before expiry: the account with the most left per hour until it is lost goes first — at its reset, or, when credits in it expire sooner, by those that expire first; an account with five hours and no week by what its five hours have left per hour. One all but used up waits until nothing else can answer; a key with no week goes in its order."],
     manual: ["Manual", "Manual: every request goes to the model picked on the group's card, over its own accounts or keys."],
     // a provider's keys or a subscription's accounts by weight (#841,
     // rubbzha on X); both strings as the provider editor's routing options
@@ -992,8 +992,10 @@ function routingPage(part) {
   // week alone (weekLow) is kept with those that have room, as what it
   // has left is lost at its reset (ysicing_01858 on Discord)
   const group = (w) => w.used >= 98 ? "spent" : w.used >= 90 && !w.weekLow ? "low" : "fine";
-  // tiered: its routing holds one running low back (routes.seatTier)
-  const tiered = (w) => !w.routing || w.routing === "pace";
+  // held: the tier its routing holds it back by — Smart's (routes.seatTier),
+  // or for Use before expiry only all but used up, unless set to spend its
+  // credits first: its order is the pace alone, spent last (routes.Pace)
+  const held = (w) => !w.routing ? group(w) : w.routing === "pace" && group(w) === "spent" && !w.creditsFirst ? "spent" : "fine";
   const renews = (w) => (w.renews || []).map((s) => known0(s) ? at(s) : 0);
   // usedRenews is when the window w.used is the share of renews: a row
   // says the two together, so they are of one window, a Factory account's
@@ -1262,7 +1264,8 @@ function routingPage(part) {
             ? t("Use before expiry: {who} has the most remaining allowance per hour until reset — {n} left, resets in {d}.", { who: w, n: pct(left), d: dur(at(f.due) - at(r.time)) })
             : t("Use before expiry: {who} has the most remaining allowance per hour until reset — {n} used.", { who: w, n: pct(f.used) });
         }
-        if (f.kind === "key" && !someKnown) return t("Use before expiry: {who} served the fewest tokens lately — {n}.", { who: w, n: tokens(f.tokens || 0) });
+        // keys with no week have no pace: they go in their order, told below
+        if (f.kind === "key" && !someKnown) break;
         return t("Use before expiry: {who} goes first.", { who: w });
     }
     // its provider set to be used first (Provider.UseFirst, routes.Seat.Lead):
@@ -3768,12 +3771,12 @@ function routingPage(part) {
       // row names that one ("5h 2% left · all but used up"), as a resting
       // row says its own in red
       else if (w.known) {
-        if ((w.creditsLast && !r.order[0]?.creditsLast) || (tiered(w) && group(w) !== "fine")) f = w;
+        if ((w.creditsLast && !r.order[0]?.creditsLast) || held(w) !== "fine") f = w;
         const soon = usedRenews(f);
         s = w.creditsLast && !r.order[0]?.creditsLast ? quota(f, "{n} used · on credits · after the others", "{n} left · on credits · after the others")
-          : tiered(w) && group(w) === "spent" && w.credits ? quota(f, "{n} used · on credits", "{n} left · on credits")
-          : tiered(w) && group(w) === "spent" ? quota(f, "{n} used · all but used up", "{n} left · all but used up")
-          : tiered(w) && group(w) === "low" ? quota(f, "{n} used · kept for last", "{n} left · kept for last")
+          : held(w) === "spent" && w.credits ? quota(f, "{n} used · on credits", "{n} left · on credits")
+          : held(w) === "spent" ? quota(f, "{n} used · all but used up", "{n} left · all but used up")
+          : held(w) === "low" ? quota(f, "{n} used · kept for last", "{n} left · kept for last")
           : (b = behindWhy(r, w)) === "kept" ? quota(f, "{n} used · conversation kept on another", "{n} left · conversation kept on another")
           : b === "sooner" && soon ? quota(f, "{n} used · renews in {d} · one renewing sooner goes first", "{n} left · renews in {d} · one renewing sooner goes first", { d: dur(soon - n) })
           : b === "expires" && soon ? quota(f, "{n} used · renews in {d} · one whose credits expire sooner goes first", "{n} left · renews in {d} · one whose credits expire sooner goes first", { d: dur(soon - n) })
@@ -3853,7 +3856,7 @@ function routingPage(part) {
       // the dot stops pulsing, as it has not failed
       const quiet = flying && r.id === cur.id && !cur.done && cur.contentAt && Date.now() - cur.contentAt >= liveQuietMs;
       row.li.classList.toggle("quiet", !!quiet);
-      row.li.classList.toggle("low", !!(tiered(w) && w.known && group(w) !== "fine"));
+      row.li.classList.toggle("low", !!(w.known && held(w) !== "fine"));
       row.li.classList.toggle("rest", !!resting || gave.has(id));
       row.li.classList.toggle("left", !!w.unlisted || !!w.window);
       // in the colour of the agent whose request is on it: the one it
@@ -7344,7 +7347,7 @@ function routingPage(part) {
     "pace-drain": MODES["pace-drain"][1],
     rotate: "In turn: each message you send goes to the next member's account or key, round the list; the agent's tool calls for it stay on the same one. A move costs some prompt cache; with Stays on Session, a whole conversation stays on one instead.",
     usage: "Least used first: the account or key with the most of its allowance left goes first.",
-    pace: "Use before expiry: the account with the most left per hour until it is lost goes first — its week at its reset, or credits in it that expire sooner — so less of each member's allowance is lost; an account with five hours and no week (Claude Enterprise) by what its five hours have left per hour until they renew, so almost always first; a key by the tokens magpie sent it lately.",
+    pace: "Use before expiry: the account with the most left per hour until it is lost goes first — its week at its reset, or credits in it that expire sooner — so less of each member's allowance is lost; an account with five hours and no week (Claude Enterprise) by what its five hours have left per hour until they renew, so almost always first; one all but used up last; a key with no week in its order.",
     weight: GROUP_WEIGHT,
     free: "Free first: the members whose model its vendor serves at no cost to the subscription's allowance or credits go first, then the rest — each whole, over its own accounts or keys as its provider routes them. The free ones are tried before any that spends, so nothing that costs nothing is left unused.",
     fast: "Speed first: the member that answered fastest lately goes first, by its time to the first token and how fast it writes, each of its accounts or keys weighed on its own; those within a tenth keep their listed order, and one not measured lately gets one request in five, so it is measured again.",
