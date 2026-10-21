@@ -62,13 +62,29 @@ func TestWeekLowIsSpentBeforeItsReset(t *testing.T) {
 		if !readyForNew([]Weighed{ws[1], ws[0]}, 1) {
 			t.Fatalf("%s: A at 91%% of its week alone isn't ready for a new conversation", name)
 		}
-		// at 92% of its five hours it is near a rate cap: kept for last
+		// at 92% of its five hours it is near a rate cap: Smart keeps it for
+		// last; pace has no 90% tier and goes by its pace alone (own: PIN
+		// 2026-10-20, owner — spent last, nothing else). That pace is what
+		// its five hours have left, a seventh of the week each, over the
+		// three hours until they renew (0.38): behind B's week (70 / 48 h),
+		// ahead of a week half left over seven days (0.30)
 		share["a@x.com"] = plan(92, 91, 3*time.Hour)
-		if got, ws = order(); got != "ba" || ws[1].WeekLow {
-			t.Fatalf("%s: five hours at 92%%: %s weekLow %v, want ba, false", name, got, ws[1].WeekLow)
-		}
-		if readyForNew(ws, 1) {
-			t.Fatalf("%s: A at 92%% of its five hours is ready for a new conversation", name)
+		if routing == provider.Pace {
+			if got, ws = order(); got != "ba" || ws[1].WeekLow {
+				t.Fatalf("%s: five hours at 92%%: %s weekLow %v, want ba, false", name, got, ws[1].WeekLow)
+			}
+			share["b@x.com"] = plan(10, 50, 7*24*time.Hour)
+			if got, ws = order(); got != "ab" || ws[0].WeekLow {
+				t.Fatalf("%s: five hours at 92%%, B slower: %s weekLow %v, want ab, false", name, got, ws[0].WeekLow)
+			}
+			share["b@x.com"] = plan(10, 30, 48*time.Hour)
+		} else {
+			if got, ws = order(); got != "ba" || ws[1].WeekLow {
+				t.Fatalf("%s: five hours at 92%%: %s weekLow %v, want ba, false", name, got, ws[1].WeekLow)
+			}
+			if readyForNew(ws, 1) {
+				t.Fatalf("%s: A at 92%% of its five hours is ready for a new conversation", name)
+			}
 		}
 		// all but used up: last, whatever its reset
 		share["a@x.com"] = plan(20, 98, 3*time.Hour)
