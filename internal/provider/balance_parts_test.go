@@ -149,3 +149,15 @@ func TestBalanceTimeRejectsOverflow(t *testing.T) {
 		})
 	}
 }
+
+// The editor's example of "%", credits.used / 70 %, is the share used: 63
+// of 70 used reads 90%, the figure Used / Left turns as a window's.
+func TestBalancePercentExampleIsUsed(t *testing.T) {
+	parts, err := readBalanceParts([]byte(`{"credits":{"used":63}}`), "credits.used / 70 %")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(parts) != 1 || parts[0].Text != "90%" || parts[0].Percent == nil || *parts[0].Percent != 90 {
+		t.Fatalf("parts %+v", parts)
+	}
+}
