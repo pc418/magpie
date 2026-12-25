@@ -101,9 +101,9 @@ const maxActions = 8
 var PageReads = []string{"usage:summary", "usage:day", "providers:list"}
 
 // PanelSlots are the places in magpie's own pages a plugin's panel can
-// go: under the Agents page's list, at the end of the Usage page, on
-// Settings' Plugins tab, and in a provider's editor (which tells the
-// panel the provider's id and name).
+// go: under the Agents page's list, under the allowances on the Usage
+// page, on Settings' Plugins tab, and in a provider's editor (which tells
+// the panel the provider's id and name).
 var PanelSlots = []string{"agents", "usage", "settings", "provider"}
 
 // Replaceable are the built-in pages a plugin's page can take the place
