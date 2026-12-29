@@ -73,6 +73,13 @@ func codexCallOf(ctx context.Context) *codexCall {
 // Codex CLI's.
 func (c *codexCall) ownPrompt() bool { return c != nil && c.on() }
 
+// CodexAgentPrompt says the call is another client's, relayed with its
+// own prompt. Codex's own requests keep the normal gateway rewrites.
+func CodexAgentPrompt(ctx context.Context) bool {
+	c := codexCallOf(ctx)
+	return c != nil && !c.codex && c.ownPrompt()
+}
+
 // identify names the request in h: Codex's own headers, relayed as Codex
 // sent them, on a request it sent, one it didn't send left out; magpie's
 // on every other, with no version (a relayed one never stays).

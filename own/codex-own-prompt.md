@@ -64,8 +64,30 @@ Two of upstream's rules still apply on top of these:
   the client sent included, as upstream does with Codex's own. The text
   is the same; only where it sits moves.
 
-Everything else the body is given (no storage, streaming, `include`,
-`tool_choice`, the fields the backend refuses) is as before.
+## Structured Responses and reasoning
+
+For another client's `/v1/responses` request on a built-in ChatGPT
+account, with the setting on:
+
+- The model generates structured output in schema order. The gateway keeps
+  the client's field order in `text.format`, tools (including parameter
+  schemas) and `tool_choice`, even when it has to rewrite the body to ask
+  for a stream or retry. This includes tool lists in history replayed
+  through `previous_response_id`. It remembers keys, not values: masking, tool
+  renaming and the backend's schema restrictions still apply. A schema
+  sent in words after a format refusal keeps its order too.
+- An explicit `reasoning.effort: "none"` goes as `none` even if the account's
+  picker starts at `low`. If the backend refuses that level, the gateway
+  retries at the lowest on level and remembers the refusal for the provider,
+  model and protocol until restart. A refusal without a list of levels
+  applies only to this mode's `none`, not to `minimal` or Codex's usual
+  fitting. Key limits and explicit routing choices
+  still apply. Codex's own calls and calls with the setting off keep the
+  usual fitting to the model's listed levels.
+
+The backend still receives a stream request with storage off, without
+`max_output_tokens` or `prompt_cache_options`. Promoting a leading text
+part to instructions keeps the text but not a cache breakpoint on it.
 
 ## The name (`codexSign`)
 
@@ -113,6 +135,8 @@ Everything else the body is given (no storage, streaming, `include`,
   (`warmCodex`) and the model list (`codexModels`).
 - Per-request value: the gateway's `codexCalled` middleware
   (`internal/gateway/codex_own.go`) and `Provider.PrepareFor`.
+- Responses field order and explicit reasoning off:
+  `internal/gateway/codex_order.go` and `codex_order_test.go`.
 - GUI: the `codexOwnRow` in `internal/gui/assets/app.js`, with its strings
   in `internal/gui/assets/i18n.js`.
 - Tests: `internal/provider/codex_own_test.go`,

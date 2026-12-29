@@ -748,6 +748,12 @@ so the request log, fitting and deciders read that level as asked, and
 never a second one beside it (`TestChatReasoningEffortObjectReadAndFitted`,
 `TestChatEffortWrittenWhereAsked`). A Chat `thinking` budget is read by
 `chatEffort` for a translated request, not by `bodyEffort`.
+
+On `own`, [the agent's own prompt](../../own/codex-own-prompt.md#structured-responses-and-reasoning)
+changes how another client's Responses request is fitted for ChatGPT:
+`none` is tried even if unlisted, and the model sees the client's schema
+order after the gateway's rewrites ([codex_order.go](../../internal/gateway/codex_order.go)).
+
 A held stream gets the same retry when an error event inside its HTTP 200
 refuses none or minimal and names the levels taken, before anything
 reaches the client (#4311, `streamEffortRefused`). The error has to name

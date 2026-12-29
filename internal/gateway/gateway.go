@@ -3493,6 +3493,9 @@ func (s *Server) handle(from provider.Protocol) http.HandlerFunc {
 			writeError(w, from, 400, why)
 			return
 		}
+		if from == provider.Responses {
+			r = withCodexOrder(r, body)
+		}
 		// service_tier "fast", Codex's older word for its Fast, in the
 		// word Codex sends it in (fastTier, Archivemylife on X)
 		if from == provider.Responses || from == provider.Chat {
@@ -3720,6 +3723,9 @@ func estimate(req *Request) int {
 // serve routes one parsed-enough request to its provider.
 func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Protocol, body []byte) {
 	start := time.Now()
+	if from == provider.Responses && prevHeld(r) {
+		r = withCodexReplayOrder(r, body)
+	}
 	// the agent's request as it came, for the first serve alone: magpie's
 	// own asks in its name go as magpie makes them (plugin_as_sent.go)
 	r = takeAsSent(r)
@@ -5191,6 +5197,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 	repicked := 0    // times Copilot's Auto was asked again for a model the account is served
 	floored := false // the reply's length raised to what the provider takes
 	plainFor := ""   // the account and model asked again without effort updates (#617)
+	noneFor := ""    // the account and model this request retried after ChatGPT refused none
 	// the account and model asked again for a reply that fits the window
 	// the prompt leaves, and how long that is (roomCap)
 	roomFor, roomCap := "", 0
@@ -6385,6 +6392,9 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 		}
 		// the reasoning the model is asked for, whoever chose it
 		sent = sentEffort(from, attemptBody, c.p, c.model)
+		if codexOrderFor(r.Context(), c.p, from).asksNone() && bodyEffort(from, attemptBody) == "none" {
+			sent = s.codexNoneEffort(c.p, c.model)
+		}
 		if !takesEffort(c, sent) {
 			if j := effortMate(cands[i+1:], c, sent); j >= 0 {
 				// its plan doesn't take this level, which another account
@@ -7217,15 +7227,23 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			skipped = append(skipped, c.label()+": "+call.Error)
 			continue
 		}
-		if hw.stream && hw.failure != 0 && !hw.passing && !hw.refused && !c.p.PassesErrors() &&
-			streamEffortRefused(hw.failure, hw.errBody(), wentAt) && !s.turnedAway(c.p, c.model, wentAt, call.To) {
+		ownNone := wentAt == "none" && codexOrderFor(r.Context(), c.p, call.To).asksNone()
+		if !hw.passing && !hw.refused && !c.p.PassesErrors() &&
+			(hw.stream && hw.failure != 0 && streamEffortRefused(hw.failure, hw.errBody(), wentAt) ||
+				ownNone && refusedNone(hw)) &&
+			(ownNone && noneFor != effortKey(c) || !ownNone && !s.turnedAway(c.p, c.model, wentAt, call.To)) {
 			// A refusal of none can be an error event inside a 200 stream
 			// (#4311), after the HTTP retry path returned. Nothing reached
 			// the client, so learn the refusal and ask this one at its
-			// lowest level, as for an HTTP 400. The learned mark bounds
-			// the retry even when the next stream refuses that level too.
+			// lowest level, as for an HTTP 400. Another caller may have
+			// learned the refusal while this one's none was in flight.
+			if ownNone {
+				noneFor = effortKey(c)
+			}
 			refused := offRefused(c.model)
-			if otherOffNamed[wentAt].Match(hw.errBody()) {
+			if ownNone && !effortLevelsNamed.Match(hw.errBody()) {
+				refused = codexNoneRefused(c.model)
+			} else if otherOffNamed[wentAt].Match(hw.errBody()) {
 				refused = levelRefused(c.model, wentAt)
 			}
 			s.markUnfit(c.p.ID, refused, call.To)
@@ -9783,6 +9801,7 @@ func (s *Server) forwardOnce(ctx context.Context, p provider.Provider, to provid
 		}
 	}
 	body = p.VibeAttributed(ctx, target, body)
+	body = codexOrderFor(ctx, p, to).onWire(ctx, body)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, nil)
 	if err != nil {
 		return nil, err
@@ -10723,7 +10742,10 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 		want = "persistent"
 	}
 	effort := s.fitTaken(p, model, fitFor(p, model, want))
-	if offEffort(effort) && s.turnedAway(p, model, effort, proto) {
+	order := codexOrderFor(r.Context(), p, proto)
+	if asked == "none" && order.asksNone() {
+		effort = s.codexNoneEffort(p, model)
+	} else if offEffort(effort) && s.turnedAway(p, model, effort, proto) {
 		effort = onEffort(p, model)
 	}
 	if effort == "persistent" {
@@ -10796,9 +10818,9 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 	// structured output an upstream turned away before (#2126): a schema
 	// as any JSON object, or the format told in the system prompt alone
 	if !s.fits(p.ID, formatRefused(model), proto) {
-		body, _ = formatInBody(proto, body, false)
+		body, _ = formatInBody(proto, order.apply(body), false)
 	} else if !s.fits(p.ID, schemaRefused(model), proto) {
-		body, _ = formatInBody(proto, body, true)
+		body, _ = formatInBody(proto, order.apply(body), true)
 	}
 	// xAI's own API takes neither a sealed reasoning item's null content
 	// nor a system turn in Messages (xai_body.go, #3392)
@@ -11008,7 +11030,7 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 		if !refusesFormat(res.StatusCode, b) {
 			break
 		}
-		nb, ok := formatInBody(proto, body, object)
+		nb, ok := formatInBody(proto, order.apply(body), object)
 		if !ok {
 			continue
 		}
@@ -11309,7 +11331,13 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 		b, _ := io.ReadAll(io.LimitReader(res.Body, 1<<20))
 		res.Body.Close()
 		res.Body = io.NopCloser(bytes.NewReader(b))
-		if gemini := geminiRefusedLevel(b) != ""; (e == "none" || e == "minimal") && (effortLevelsNamed.Match(b) || gemini) {
+		gemini := geminiRefusedLevel(b) != ""
+		levels := effortLevelsNamed.Match(b) || gemini
+		if levels && e == "none" && order.asksNone() {
+			// ChatGPT can list the same levels for text.verbosity.
+			_, levels = effortRefused(b, e)
+		}
+		if (e == "none" || e == "minimal") && levels {
 			refused := offRefused(model)
 			if gemini || otherOffNamed[e].Match(b) {
 				// the level turned away, not reasoning off: AI Studio
